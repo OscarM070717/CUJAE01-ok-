@@ -29,7 +29,7 @@ jobs:
           pip install flet sympy
 
       - name: Compilar APK de Android
-        run: flet build apk
+        run: flet build apk --yes
 
       - name: Subir APK como artefacto descargable
         uses: actions/upload-artifact@v4

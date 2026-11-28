@@ -1,0 +1,38 @@
+name: Compilar APK con Flet
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-android-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Clonar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar Flet y dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install flet sympy
+
+      - name: Compilar APK de Android
+        run: flet build apk
+
+      - name: Subir APK como artefacto descargable
+        uses: actions/upload-artifact@v4
+        with:
+          name: trazador-curvas-apk
+          path: build/apk/*.apk

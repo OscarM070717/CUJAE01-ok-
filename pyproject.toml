@@ -1,0 +1,18 @@
+[project]
+name = "trazador_curvas"
+version = "0.1.0"
+description = "App para trazar y analizar curvas matematicas en Python con Flet y SymPy"
+requires-python = ">=3.11"
+dependencies = [
+  "flet",
+  "sympy",
+]
+
+[tool.flet]
+org = "cu.cujae.curvas"
+product = "Trazador de Curvas"
+copyright = "Copyright (c) 2026"
+assets_dir = "assets"
+
+[tool.flet.android]
+icon = "assets/icon.png"

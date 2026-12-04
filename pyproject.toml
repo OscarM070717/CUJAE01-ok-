@@ -1,6 +1,6 @@
 [project]
-name = "trazador_curvas"
-version = "0.1.0"
+name = "curvae"
+version = "0.2.0"
 description = "App para trazar y analizar curvas matematicas en Python con Flet y SymPy"
 requires-python = ">=3.11"
 dependencies = [
@@ -10,15 +10,10 @@ dependencies = [
 
 [tool.flet]
 org = "cu.cujae.curvas"
-product = "Trazador de Curvas"
+product = "Curvae"
 copyright = "Copyright (c) 2026"
 assets_dir = "assets"
 
 [tool.flet.android]
-icon = "assets/icon.png"
-split_per_abi = true
-
-[tool.flet.android.split]
-arm64-v8a = true
-armeabi-v7a = false
-x86_64 = false
+icon = "assets/icon.jpg"
+split_per_abi = false

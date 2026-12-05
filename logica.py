@@ -21,6 +21,10 @@ TRANSFORMACIONES = standard_transformations + (
 # de un análisis. Los cálculos numéricos no cuentan: son rápidos.
 LIMITE_TOTAL_SEG = 10.0
 
+# Máximo de puntos/intervalos que se listan en cada propiedad (las funciones
+# periódicas, como sen(x), tienen muchos); si hay más se añade "…".
+MAX_MOSTRAR = 8
+
 
 # ---------------------------------------------------------------------------
 # Utilidades generales
@@ -107,6 +111,10 @@ def normalizar_expresion(expr_str: str) -> str:
         ("arcsen(", "asin("),
         ("arccos(", "acos("),
         ("arctan(", "atan("),
+        ("arcsin(", "asin("),
+        ("arctg(", "atan("),
+        ("ctg(", "cot("),
+        ("cosec(", "csc("),
         ("sen(", "sin("),
         ("tg(", "tan("),
         ("ln(", "log("),
@@ -342,6 +350,74 @@ def _fmt_num(v) -> str:
     return txt
 
 
+def _lineal_imageset(p):
+    """ImageSet {a + b·n : n ∈ ℤ} -> (a, b), o None si no tiene esa forma."""
+    if not isinstance(p, sp.ImageSet) or p.base_set != sp.S.Integers:
+        return None
+    lam = p.lamda
+    if len(lam.variables) != 1:
+        return None
+    v = lam.variables[0]
+    e = sp.expand(lam.expr)
+    b = e.coeff(v, 1)
+    a = sp.simplify(e - b * v)
+    if b == 0 or a.has(v):
+        return None
+    return a, b
+
+
+def _fusionar_lineales(partes):
+    """Une familias {a_i + b·n} del mismo periodo b si los a_i están equiespaciados.
+
+    Ejemplo (tan x): {π/2 + 2πn} ∪ {3π/2 + 2πn}  ->  {π/2 + πn}.
+    """
+    b = partes[0][1]
+    try:
+        if any(sp.simplify(p[1] - b) != 0 for p in partes):
+            return None
+        bf = abs(float(b))
+        k = len(partes)
+        cs = sorted((float(a) % bf, a) for a, _ in partes)
+        if k == 1:
+            return cs[0][1], b
+        huecos = [cs[i + 1][0] - cs[i][0] for i in range(k - 1)]
+        huecos.append(bf - cs[-1][0] + cs[0][0])
+        if not all(abs(h - bf / k) < 1e-9 for h in huecos):
+            return None
+        a0 = cs[0][1]
+        try:
+            a0 = sp.simplify(a0 - sp.floor(a0 / b) * b)  # offset reducido
+        except Exception:
+            pass
+        return a0, sp.simplify(b / k)
+    except Exception:
+        return None
+
+
+def _fmt_lineal(a, b) -> str:
+    b_txt = _fmt_expr(b)
+    if isinstance(b, sp.Add):
+        b_txt = f"({b_txt})"
+    n_txt = "n" if b == 1 else f"{b_txt}n"
+    if a == 0:
+        return n_txt
+    return f"{_fmt_expr(a)} + {n_txt}"
+
+
+def _fmt_excluidos(c) -> str:
+    """Texto del conjunto que se resta del dominio (puntos prohibidos)."""
+    partes = list(c.args) if isinstance(c, sp.Union) else [c]
+    lin = [_lineal_imageset(p) for p in partes]
+    if all(l is not None for l in lin):
+        fus = _fusionar_lineales(lin)
+        if fus is not None:
+            return "{" + _fmt_lineal(*fus) + " : n ∈ ℤ}"
+        txt = " ∪ ".join("{" + _fmt_lineal(a, b) + " : n ∈ ℤ}" for a, b in lin)
+        return f"({txt})" if len(lin) > 1 else txt
+    txt = _fmt_conjunto(c)
+    return f"({txt})" if isinstance(c, sp.Union) else txt
+
+
 def _fmt_conjunto(s) -> str:
     if s == sp.S.Reals:
         return "ℝ"
@@ -364,7 +440,7 @@ def _fmt_conjunto(s) -> str:
             elems = list(s.args)
         return "{" + ", ".join(_fmt_num(a) for a in elems) + "}"
     if isinstance(s, sp.Complement):
-        return f"{_fmt_conjunto(s.args[0])} \\ {_fmt_conjunto(s.args[1])}"
+        return f"{_fmt_conjunto(s.args[0])} \\ {_fmt_excluidos(s.args[1])}"
     if isinstance(s, sp.ImageSet):
         lam = s.lamda
         n = sp.Symbol("n")
@@ -380,6 +456,37 @@ def _fmt_dominio(dom) -> str:
         return _fmt_conjunto(dom)
     except Exception:
         return _fmt_expr(dom).replace("oo", "∞")
+
+
+def _dominio_coincide(dom, fn, x_min: float, x_max: float) -> bool:
+    """¿El dominio simbólico concuerda con dónde la función existe de verdad?
+
+    sympy a veces devuelve dominios incompletos con funciones periódicas
+    (por ejemplo ln(sen x) lo da solo en (0, π)). Se compara en 30 puntos.
+    """
+    for k in range(30):
+        xv = x_min + (x_max - x_min) * (k + 0.5) / 30.0
+        definida = _fn_segura(fn, xv) is not None
+        if bool(dom.contains(sp.Float(xv, 15))) != definida:
+            return False
+    return True
+
+
+def _dominio_numerico(fn, polos, bordes, x_min: float, x_max: float) -> str:
+    """Dominio dentro de la ventana, deducido numéricamente."""
+    cortes = _unicos([c for c in list(polos) + list(bordes) if x_min < c < x_max], 1e-9)
+    fronteras = [x_min] + cortes + [x_max]
+    tramos = []
+    for a, b in zip(fronteras, fronteras[1:]):
+        if b - a < 1e-9:
+            continue
+        if any(_fn_segura(fn, a + (b - a) * t) is not None for t in (0.25, 0.5, 0.75)):
+            tramos.append(f"({_r(a)}, {_r(b)})")
+    ventana = f"[{_r(x_min)}, {_r(x_max)}]"
+    if not tramos:
+        return f"No definida en {ventana}"
+    txt = " ∪ ".join(tramos[:MAX_MOSTRAR]) + (" ∪ …" if len(tramos) > MAX_MOSTRAR else "")
+    return f"{txt}\n(dentro de la ventana {ventana})"
 
 
 def _detectar_simetria(fn) -> str:
@@ -486,8 +593,8 @@ def _tramos_signo(fn_deriv, fn_f, ceros, cortes, x_min: float, x_max: float):
         tramos = [s for s in unidos if s[2] == signo]
         if not tramos:
             return "—"
-        partes = [f"({_r(a)}, {_r(b)})" for a, b, _ in tramos[:4]]
-        if len(tramos) > 4:
+        partes = [f"({_r(a)}, {_r(b)})" for a, b, _ in tramos[:MAX_MOSTRAR]]
+        if len(tramos) > MAX_MOSTRAR:
             partes.append("…")
         return " ∪ ".join(partes)
 
@@ -513,6 +620,23 @@ def _fmt_recta(m: float, b: float) -> str:
     if abs(b) >= 0.005:
         txt += f" {'+' if b > 0 else '-'} {_r(abs(b))}"
     return txt
+
+
+def _limite_finito(v) -> bool:
+    """True solo si v es un número real finito.
+
+    sympy devuelve AccumBounds(-1, 1) para lím sen(x) cuando x → ∞: dice que
+    es "real" y "finito" pero NO es un número, y float() sobre él revienta.
+    Una función periódica no tiene límite en ∞, así que no hay asíntota.
+    """
+    return (
+        v is not None
+        and isinstance(v, sp.Expr)
+        and not isinstance(v, sp.AccumBounds)
+        and v.is_number
+        and v.is_real is True
+        and v.is_finite is True
+    )
 
 
 def _detectar_asintotas(f, x, fn_f, polos, bordes, x_min, x_max, pres):
@@ -541,14 +665,14 @@ def _detectar_asintotas(f, x, fn_f, polos, bordes, x_min, x_max, pres):
     otras = []  # (m, b, "+∞" / "-∞")
     for direccion, etiqueta in ((sp.oo, "+∞"), (-sp.oo, "-∞")):
         lim = pres.ejecutar(lambda d=direccion: sp.limit(f, x, d), 2.0)
-        if lim is not None and lim.is_real and lim.is_finite:
+        if _limite_finito(lim):
             otras.append((0.0, float(lim), etiqueta))
             continue
         m = pres.ejecutar(lambda d=direccion: sp.limit(f / x, x, d), 2.0)
-        if m is None or not (m.is_real and m.is_finite) or m == 0:
+        if not _limite_finito(m) or m == 0:
             continue
         b = pres.ejecutar(lambda d=direccion, mm=m: sp.limit(f - mm * x, x, d), 2.0)
-        if b is not None and b.is_real and b.is_finite:
+        if _limite_finito(b):
             otras.append((float(m), float(b), etiqueta))
 
     lineas = [f"x = {_r(c)} (vertical)" for c in verticales]
@@ -576,7 +700,9 @@ def _corto(expr, limite: int = 140) -> str:
 
 
 def _lista(valores, vacio="ninguno") -> str:
-    return ", ".join(_r(v) for v in valores[:6]) if valores else vacio
+    if not valores:
+        return vacio
+    return ", ".join(_r(v) for v in valores[:MAX_MOSTRAR]) + (" …" if len(valores) > MAX_MOSTRAR else "")
 
 
 def _construir_pasos(
@@ -616,7 +742,7 @@ def _construir_pasos(
         ),
     ]
     if criticos:
-        detalle = "; ".join(f"x = {_r(a)}: {t}" for a, _b, t in criticos[:5])
+        detalle = "; ".join(f"x = {_r(a)}: {t}" for a, _b, t in criticos[:MAX_MOSTRAR])
         pasos.append((
             "6. Clasificar los puntos críticos",
             "Criterio de la primera derivada: si f′ pasa de + a − hay un "
@@ -628,7 +754,7 @@ def _construir_pasos(
         f"f″(x) = {_corto(f2)}\n"
         f"Se resuelve f″(x) = 0: {_lista(xs_f2)}. Solo son puntos de inflexión "
         "los que cambian el signo de f″.\n"
-        f"Inflexiones: {', '.join('x = ' + _r(a) for a, _b in inflexiones[:5]) or 'ninguna'}.\n"
+        f"Inflexiones: {', '.join('x = ' + _r(a) for a, _b in inflexiones[:MAX_MOSTRAR]) or 'ninguna'}.\n"
         f"Cóncava hacia arriba (f″ > 0): {arriba_txt}\n"
         f"Cóncava hacia abajo (f″ < 0): {abajo_txt}",
     ))
@@ -696,6 +822,10 @@ def analizar_curva(
 
     # 3. Raíces, polos, bordes del dominio y asíntotas
     raices_x, polos, bordes = _buscar_ceros(f, x, fn_f, x_min, x_max, pres)
+    if dom is not None and dom.has(sp.ImageSet):
+        coincide = pres.ejecutar(lambda: _dominio_coincide(dom, fn_f, x_min, x_max), 3.0, False)
+        if not coincide:
+            dominio_txt = _dominio_numerico(fn_f, polos, bordes, x_min, x_max)
     if lineal is not None:
         asintotas_txt, verticales, otras = (
             "Ninguna (una recta no tiene asíntotas)", [], [],
@@ -710,7 +840,10 @@ def analizar_curva(
     # 4. Interceptos
     lineas_cortes = []
     if raices_x:
-        lineas_cortes.append("X: ≈ " + ", ".join(_r(v) for v in raices_x[:5]))
+        lineas_cortes.append(
+            "X: ≈ " + ", ".join(_r(v) for v in raices_x[:MAX_MOSTRAR])
+            + (" …" if len(raices_x) > MAX_MOSTRAR else "")
+        )
     y0 = _fn_segura(fn_f, 0.0)
     if y0 is not None and abs(y0) < 1e6:
         lineas_cortes.append(f"Y: (0, {_r(y0)})")
@@ -739,8 +872,12 @@ def analizar_curva(
     crece_txt, decrece_txt = _tramos_signo(fn_f1, fn_f, xs_criticos, cortes, x_min, x_max)
     arriba_txt, abajo_txt = _tramos_signo(fn_f2, fn_f, xs_f2, cortes, x_min, x_max)
  
-    criticos_txt = " ; ".join(f"{t} ({_r(a)}, {_r(b)})" for a, b, t in criticos[:5])
-    inflexion_txt = ", ".join(f"({_r(a)}, {_r(b)})" for a, b in inflexiones[:5])
+    criticos_txt = " ; ".join(f"{t} ({_r(a)}, {_r(b)})" for a, b, t in criticos[:MAX_MOSTRAR])
+    if len(criticos) > MAX_MOSTRAR:
+        criticos_txt += " ; …"
+    inflexion_txt = ", ".join(f"({_r(a)}, {_r(b)})" for a, b in inflexiones[:MAX_MOSTRAR])
+    if len(inflexiones) > MAX_MOSTRAR:
+        inflexion_txt += ", …"
 
     pasos = _construir_pasos(
         f, f1, f2, dominio_txt, simetria_txt, y0, raices_x, xs_criticos,

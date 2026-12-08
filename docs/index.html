@@ -129,12 +129,16 @@
       if (!rel) return;
       var apk = (rel.assets || []).filter(function (a) { return a.name === ARCHIVO; })[0];
       var partes = ["Solo para Android"];
-      if (apk) partes.push((apk.size / 1048576).toFixed(1) + " MB");
+      if (apk){
+        partes.push((apk.size / 1048576).toFixed(1) + " MB");
+        partes.push(apk.download_count + "descargas")
+      }
       document.getElementById("detalle").textContent = partes.join(" · ");
       var fecha = new Date(rel.published_at).toLocaleDateString("es", { year: "numeric", month: "long", day: "numeric" });
       document.getElementById("version").textContent = "Versión " + (rel.tag_name || "") + " · " + fecha + " · ";
     })
     .catch(function () {});
+
 </script>
 </body>
 </html>

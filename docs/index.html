@@ -105,7 +105,7 @@
 
   <footer>
     <span id="version"></span>
-    
+    <a id="repo" href="#" rel="noopener">Ver Codigo</a>
   </footer>
 </main>
 
@@ -131,7 +131,7 @@
       var partes = ["Solo para Android"];
       if (apk){
         partes.push((apk.size / 1048576).toFixed(1) + " MB");
-        partes.push(apk.download_count + "descargas")
+        partes.push(apk.download_count + "descargas") 
       }
       document.getElementById("detalle").textContent = partes.join(" · ");
       var fecha = new Date(rel.published_at).toLocaleDateString("es", { year: "numeric", month: "long", day: "numeric" });
